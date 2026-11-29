@@ -198,6 +198,7 @@ Limits:
 - Each subscription costs one Stripe fetch, plus one list call per 100 events.
 - It stops after `maxSubscriptions` (default 1000) and sets `truncated`.
 - Needs `events.list` on the Stripe client: `fromStripeSdk(new Stripe(key))` provides it.
+- Uses the default user resolver, so each customer needs a `stripe_customer_links` row first (normally created from `checkout.session.completed`). Without one, that subscription fails with `unlinked_customer`.
 
 Example for the [Next.js example app](examples/nextjs-supabase): an hourly Vercel Cron job that looks back two hours, so a missed run is covered by the next. Any scheduler that can send an authenticated HTTP request works the same way. Check your host's limits on how often a cron can run.
 
