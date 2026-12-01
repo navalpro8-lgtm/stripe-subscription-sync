@@ -8,6 +8,7 @@ Not released; the version is still 0.2.0.
 
 **Added**
 
+- **`npm run demo`.** A 60-second demo: starts a throwaway Postgres and replays three bad cases (duplicate event, late event after a cancellation, subscription event before the customer link) against the real handler with an in-memory Stripe stand-in. No Stripe account or Docker. Added after asking where reviewers got stuck.
 - **`reconcileRecent({ since }, deps)`.** Lists Stripe's `customer.subscription.*` events created since a time (paged), reconciles each subscription once, and returns `checked`, `updated`, `unchanged` and `failed` counts. A row that already matches Stripe is not rewritten. Needs `events.list` on the Stripe client; `fromStripeSdk` maps it. Stripe keeps events about 30 days. Nothing schedules it; the README shows a Vercel Cron example. Feedback from Arthur (dev.to).
 - **Load test scenario D.** A hot subscription and 50 others at once, as shipped and with an advisory lock that exists only in the bench script. Results in docs/LOAD_TEST.md; the comparison idea is from Sunnatulla (dev.to).
 

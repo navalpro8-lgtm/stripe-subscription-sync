@@ -14,18 +14,28 @@ You take Stripe subscription payments, you keep your own copy of each subscripti
 
 Not for: Stripe Connect, several Stripe accounts in one database, or creating Checkout Sessions (see [What it does not do](#what-it-does-not-do)).
 
-## Try it first
+## Try it in 60 seconds
 
-You need Node 22.12 or newer. You do not need Docker or a Stripe account: the tests start their own throwaway Postgres and use a fake Stripe.
+You need Node 22.12 or newer. No Docker, no Stripe account, no network. Run it as a normal user: Postgres refuses to start as root.
 
 ```sh
 git clone https://github.com/navalpro8-lgtm/stripe-subscription-sync
 cd stripe-subscription-sync
 npm ci
+npm run demo
+```
+
+It starts a throwaway Postgres and sends signed webhooks to the real handler for three bad cases: the same event twice, a late event after a cancellation, and a subscription event before the customer is linked. Then it prints what ended up in the database. Stripe is an in-memory stand-in, so this shows the handler's logic, not live Stripe behavior. The code is in [scripts/demo.mjs](scripts/demo.mjs).
+
+## Run the full test suite
+
+The tests start their own throwaway Postgres and use a fake Stripe.
+
+```sh
 npm run check        # lint, typecheck, 163 tests, build
 ```
 
-To watch two of the bad cases on their own:
+To watch the same bad cases as single tests:
 
 ```sh
 # the same event delivered twice applies once
