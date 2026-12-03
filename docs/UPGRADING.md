@@ -7,13 +7,15 @@ Fresh installs run [sql/schema.sql](../sql/schema.sql), then [sql/supabase.sql](
 | `0001_v0.1.0_schema.sql`, `0001_v0.1.0_supabase.sql` | nothing → v0.1.0. These are the v0.1.0 files unchanged. Don't run them on a database that already has v0.1.0. |
 | `0002_v0.2.0_expand.sql`, then `0002_v0.2.0_expand_supabase.sql` (Supabase only) | v0.1.0 → transition: both v0.1.0 and v0.2.0 code work |
 | `0003_v0.2.0_contract.sql` | transition → v0.2.0. Run it only after every route and job runs v0.2.0. |
+| `0004_past_due_since.sql` | adds `stripe_subscriptions.past_due_since` (nullable; existing rows stay null) and the `apply_subscription_snapshot` body that fills it. Catalog-only, no pause; same file on Supabase. Code with or without `event_created` works on either side of it. |
 
 `tests/migrations.test.ts` checks the upgrade on plain Postgres 17, with a stand-in for Supabase's roles rather than a Supabase project:
 
 - It builds a v0.1.0 database with rows in it and runs 0002.
 - During the transition it makes v0.1.0-style and v0.2.0-style calls, and checks that both work.
-- It runs 0003 and checks that the columns, constraints, indexes, function definitions and grants, table and sequence grants, RLS flags and policies equal a fresh install.
+- It runs 0003 and 0004 and checks that the columns, constraints, indexes, function definitions and grants, table and sequence grants, RLS flags and policies equal a fresh install.
 - A second test checks that neither step rewrites the tables: their storage files (`relfilenode`) don't change.
+- A third builds a v0.2.0 database with rows, runs 0004, and checks that existing rows keep `past_due_since` null, the table is not rewritten, and old- and new-style snapshots both apply.
 
 ## v0.1.0 → v0.2.0
 

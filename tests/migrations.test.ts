@@ -1,4 +1,4 @@
-// A database created from the v0.1.0 schema and upgraded with sql/migrations/0002 must end
+// A database created from the v0.1.0 schema and upgraded with sql/migrations/0002 to 0004 must end
 // identical (as the catalog sees it) to a fresh install of sql/schema.sql + sql/supabase.sql.
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, inject, test } from 'vitest';
 const FRESH = 'sss_migrate_fresh_test';
 const UPGRADED = 'sss_migrate_upgraded_test';
 const EMPTY = 'sss_migrate_empty_test';
+const V020 = 'sss_migrate_v020_test';
 const sql = (file: string) => readFile(file, 'utf8');
 
 function urlFor(db: string): string {
@@ -106,6 +107,8 @@ describe('migrations', () => {
 
     // Step 2, contract (after v0.2.0 is deployed everywhere).
     await upgraded.query(await sql('sql/migrations/0003_v0.2.0_contract.sql'));
+    // Then past_due_since.
+    await upgraded.query(await sql('sql/migrations/0004_past_due_since.sql'));
 
     const a = await catalog(fresh);
     const b = await catalog(upgraded);
@@ -142,6 +145,56 @@ describe('migrations', () => {
     } finally {
       await db.end();
       await admin.query(`drop database if exists ${EMPTY}`);
+    }
+  });
+  test('migration_runs_on_existing_rows_and_leaves_them_null', async () => {
+    // A v0.2.0 database (0001 to 0003) with rows in it, then 0004.
+    const db = await recreate(admin, V020);
+    try {
+      await db.query(await sql('sql/migrations/0001_v0.1.0_schema.sql'));
+      await db.query(`set stripe_sync.livemode = 'false'`);
+      await db.query(await sql('sql/migrations/0002_v0.2.0_expand.sql'));
+      await db.query(await sql('sql/migrations/0003_v0.2.0_contract.sql'));
+      for (const [id, status] of [['sub_active', 'active'], ['sub_past_due', 'past_due']]) {
+        await db.query(
+          `insert into public.stripe_subscriptions (subscription_id, user_id, customer_id, livemode, status, price_id, product_id,
+             current_period_start, current_period_end, items, cancel_at_period_end, revision, read_seq, last_event_id)
+           values ($1, 'user_1', 'cus_1', false, $2, 'price_1', 'prod_1', now(), now(), '[{"id":"si_1"}]', false, 3, 1, 'evt_old')`,
+          [id, status],
+        );
+      }
+      const file = async () => (await db.query(`select relfilenode from pg_class where relname = 'stripe_subscriptions'`)).rows[0].relfilenode;
+      const fileBefore = await file();
+
+      await db.query(await sql('sql/migrations/0004_past_due_since.sql'));
+
+      // Existing rows are untouched: past_due_since null, same revision, no table rewrite.
+      expect((await db.query(`select subscription_id, status, revision, past_due_since from public.stripe_subscriptions order by 1`)).rows).toEqual([
+        { subscription_id: 'sub_active', status: 'active', revision: 3, past_due_since: null },
+        { subscription_id: 'sub_past_due', status: 'past_due', revision: 3, past_due_since: null },
+      ]);
+      expect(await file()).toBe(fileBefore);
+
+      // A v0.2.0-style snapshot (no event_created) still applies; staying past_due keeps null.
+      const token = '00000000-0000-4000-8000-0000000000cc';
+      expect((await db.query(`select public.claim_event('evt_new', 'invoice.payment_failed', '${token}', false, 120) as r`)).rows[0].r).toBe('claimed');
+      const snapshot = (status: string, extra: Record<string, unknown> = {}) => JSON.stringify({
+        user_id: 'user_1', customer_id: 'cus_1', livemode: false, status, price_id: 'price_1', product_id: 'prod_1', quantity: 1,
+        current_period_start: 1767225600, current_period_end: 1769817600, items: [{ id: 'si_1' }], cancel_at_period_end: false,
+        cancel_at: null, canceled_at: null, ended_at: null, trial_end: null, read_seq: '999', ...extra,
+      });
+      const apply = async (id: string, snap: string) =>
+        (await db.query(`select public.apply_subscription_snapshot($1, 3, '${token}', 'evt_new', $2::jsonb) as r`, [id, snap])).rows[0].r;
+      expect(await apply('sub_past_due', snapshot('past_due'))).toBe('applied');
+      // Entering past_due with an event time starts the clock.
+      expect(await apply('sub_active', snapshot('past_due', { event_created: 1767225600 }))).toBe('applied');
+      expect((await db.query(`select subscription_id, past_due_since from public.stripe_subscriptions order by 1`)).rows).toEqual([
+        { subscription_id: 'sub_active', past_due_since: new Date(1767225600 * 1000) },
+        { subscription_id: 'sub_past_due', past_due_since: null },
+      ]);
+    } finally {
+      await db.end();
+      await admin.query(`drop database if exists ${V020}`);
     }
   });
 });

@@ -15,7 +15,7 @@ export interface StripeEventLike {
   livemode?: boolean;
   /** Set on Connect events (from a connected account). Those are recorded as ignored. */
   account?: string | null;
-  /** Unix seconds. Used only by the stale-read guard. */
+  /** Unix seconds. Used by the stale-read guard, and as the start of past_due_since. */
   created?: number;
   /** previous_attributes is used only to detect a stale read, never written. */
   data: { object: unknown; previous_attributes?: unknown };
@@ -59,6 +59,12 @@ export interface Snapshot {
   trial_end: number | null;
   /** From beginRead(): marks when the Stripe read for this snapshot started. */
   read_seq: string;
+  /**
+   * Unix seconds: `created` of the event that triggered this write; null when there is none
+   * (reconcile runs). Not a subscription field. apply_subscription_snapshot uses it only to set
+   * past_due_since when the write moves the row into past_due.
+   */
+  event_created: number | null;
 }
 
 /** A row of stripe_subscriptions as returned by list_user_subscriptions (timestamps as ISO strings). */
@@ -80,6 +86,12 @@ export interface StoredSubscription {
   ended_at: string | null;
   trial_end: string | null;
   tombstoned_at: string | null;
+  /**
+   * When the status last entered past_due: the `created` time of the event whose write moved it
+   * there. Kept while the status stays past_due, null otherwise, and null when that write had no
+   * event time (reconcile). Absent on databases without migration 0004.
+   */
+  past_due_since?: string | null;
   revision: number;
   read_seq: number | string;
   last_event_id: string;

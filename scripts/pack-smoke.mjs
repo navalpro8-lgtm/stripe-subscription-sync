@@ -19,12 +19,13 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'ClaimLostError', 'ConflictRetriesExhaustedError', 'DEFAULT_CLAIM_TIMEOUT_SECONDS', 'DEFAULT_ENABLED_EVENTS',
   'DEFAULT_MAX_BODY_BYTES', 'IMPLEMENTED_EVENTS', 'MAX_CLAIM_TIMEOUT_SECONDS', 'MIN_CLAIM_TIMEOUT_SECONDS', 'MappingError',
   'MissingFieldError', 'ModeMismatchError', 'OwnerMismatchError', 'RECONCILE_EVENT_TYPE', 'StaleReadError', 'UnlinkedCustomerError',
-  'createNextWebhookHandler', 'defaultUserResolver', 'exampleEntitlementPolicy', 'fromStripeSdk', 'getEntitlement',
+  'createExampleEntitlementPolicy', 'createNextWebhookHandler', 'defaultUserResolver', 'exampleEntitlementPolicy', 'fromStripeSdk', 'getEntitlement',
   'isStripeNotFound', 'isValidUserId', 'postgresStore', 'processEvent', 'reconcileCustomer', 'reconcileRecent', 'reconcileSubscription',
   'redact', 'resolveEnabledEvents', 'resolveOptions', 'storeFromFunctions', 'supabaseStore', 'toSnapshot',
 ];
 const REQUIRED_FILES = ['package/dist/index.js', 'package/dist/index.d.ts', 'package/sql/schema.sql', 'package/sql/supabase.sql',
-  'package/sql/health.sql', 'package/sql/migrations/0002_v0.2.0_expand.sql', 'package/sql/migrations/0003_v0.2.0_contract.sql', 'package/LICENSE', 'package/README.md'];
+  'package/sql/health.sql', 'package/sql/migrations/0002_v0.2.0_expand.sql', 'package/sql/migrations/0003_v0.2.0_contract.sql',
+  'package/sql/migrations/0004_past_due_since.sql', 'package/LICENSE', 'package/README.md'];
 const FORBIDDEN = [/\.env(\.|$)/, /^package\/tests\//, /^package\/examples\//, /^package\/node_modules\//];
 
 const work = await mkdtemp(join(tmpdir(), 'sss-pack-'));
@@ -57,8 +58,8 @@ try {
   // 4. Types: a consumer using the main entry points typechecks against the shipped .d.ts.
   await writeFile(join(app, 'consumer.ts'), `
     import {
-      createNextWebhookHandler, fromStripeSdk, getEntitlement, postgresStore, reconcileCustomer, reconcileRecent, reconcileSubscription,
-      supabaseStore, type ReconcileRecentResult, type ReconcileResult, type SyncDeps, type SyncStore,
+      createExampleEntitlementPolicy, createNextWebhookHandler, fromStripeSdk, getEntitlement, postgresStore, reconcileCustomer, reconcileRecent, reconcileSubscription,
+      supabaseStore, type EntitlementDetail, type ReconcileRecentResult, type ReconcileResult, type SyncDeps, type SyncStore,
     } from 'stripe-subscription-sync';
     declare const pool: { query(text: string, values?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> };
     declare const supabase: { rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }> };
@@ -72,6 +73,8 @@ try {
       const recent: ReconcileRecentResult = await reconcileRecent({ since: new Date(0), maxSubscriptions: 10 }, deps);
       void recent.checked;
       await getEntitlement(store, 'user_1');
+      const access: EntitlementDetail = await getEntitlement(store, 'user_1', createExampleEntitlementPolicy({ pastDueGraceDays: 7 }));
+      void (access.grace && access.graceEndsAt);
       return (await reconcileSubscription('sub_1', deps)).outcome;
     }
     // @ts-expect-error livemode is required

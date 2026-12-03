@@ -6,7 +6,7 @@ Each row has a revision number, and a write only succeeds if the revision is unc
 
 It is meant to be read, copied into your project, and adapted. It is a reference implementation, not an audited library ([SECURITY.md](SECURITY.md)). MIT licensed ([LICENSE](LICENSE)); changes are listed in [CHANGELOG.md](CHANGELOG.md), and [CONTRIBUTING.md](CONTRIBUTING.md) says how to propose one.
 
-**Status:** v0.2.0 plus unreleased changes (see [CHANGELOG.md](CHANGELOG.md)), 165 tests, not audited. Please do not use it with live payment data before you have read [SECURITY.md](SECURITY.md) and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+**Status:** v0.2.0 plus unreleased changes (see [CHANGELOG.md](CHANGELOG.md)), 192 tests, not audited. Please do not use it with live payment data before you have read [SECURITY.md](SECURITY.md) and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
 ## Who this is for
 
@@ -32,7 +32,7 @@ It starts a throwaway Postgres and sends signed webhooks to the real handler for
 The tests start their own throwaway Postgres and use a fake Stripe.
 
 ```sh
-npm run check        # lint, typecheck, 165 tests, build
+npm run check        # lint, typecheck, 192 tests, build
 ```
 
 To watch the same bad cases as single tests:
@@ -135,7 +135,7 @@ Other frameworks: call [`processEvent(event, deps)`](src/core/process-event.ts) 
 
 | # | Extension point | Where | Default | Tests |
 |---|---|---|---|---|
-| 1 | Entitlement policy | [src/policy/entitlements.ts](src/policy/entitlements.ts): pass your own `(rows) => E` to `getEntitlement` | EXAMPLE: `'active'` if ANY subscription is `active` or `trialing`, else `'none'` | [entitlements.test.ts](tests/entitlements.test.ts), [lifecycle.test.ts](tests/lifecycle.test.ts) |
+| 1 | Entitlement policy | [src/policy/entitlements.ts](src/policy/entitlements.ts): pass your own `(rows) => E` to `getEntitlement` | EXAMPLE: `'active'` if ANY subscription is `active` or `trialing`, else `'none'`. Opt-in `past_due` grace: see [Grace period for failed payments](#grace-period-for-failed-payments-opt-in) | [entitlements.test.ts](tests/entitlements.test.ts), [lifecycle.test.ts](tests/lifecycle.test.ts) |
 | 2 | User mapping | [src/config/user-mapping.ts](src/config/user-mapping.ts) (`UserResolver`, or `deps.users`) | `client_reference_id` → `stripe_customer_links` → user id. Missing or invalid: fail and retry | [user-mapping.test.ts](tests/user-mapping.test.ts) |
 | 3 | Persistence adapter and schema mapping | `SyncStore` in [types.ts](src/core/types.ts); [postgres.ts](src/adapters/postgres.ts), [supabase.ts](src/adapters/supabase.ts); columns in `toSnapshot()` ([process-event.ts](src/core/process-event.ts)) + `Snapshot` + [schema.sql](sql/schema.sql) | Postgres via `query()`, Supabase via `rpc()`, both calling the same SQL functions | every behaviour test runs on both adapters; [payload-shapes.test.ts](tests/payload-shapes.test.ts) |
 | 4 | Enabled event handlers | [src/config/events.ts](src/config/events.ts) (`deps.enabledEvents`) | All six implemented handlers. Unknown names throw at startup | [webhook-delivery.test.ts](tests/webhook-delivery.test.ts) (`unknown_and_disabled_events_are_acknowledged_as_ignored`) |
@@ -146,6 +146,23 @@ Other frameworks: call [`processEvent(event, deps)`](src/core/process-event.ts) 
 1. return the field from `toSnapshot()`;
 2. add it to `Snapshot`;
 3. add the column, and its line in `apply_subscription_snapshot`, in `schema.sql`.
+
+## Grace period for failed payments (opt-in)
+
+When a renewal payment fails, Stripe sets the subscription to `past_due` and retries for days. `exampleEntitlementPolicy` cuts access at once. To keep access during a window instead, each row records `past_due_since`: the `created` time of the Stripe event whose write moved the row into `past_due`. It stays the same while the row stays `past_due`, and goes back to null when the row leaves it. `createExampleEntitlementPolicy` counts the window from it:
+
+```ts
+const policy = createExampleEntitlementPolicy({ pastDueGraceDays: 7 });
+const access = await getEntitlement(store, userId, policy);
+// access: { entitlement: 'active' | 'none', grace: boolean, graceEndsAt: string | null }
+if (access.entitlement === 'none') return redirect('/billing');
+if (access.grace) showBanner(`Your card was declined. Access ends ${access.graceEndsAt}.`);
+```
+
+- `pastDueGraceDays` defaults to 0, which makes the same decisions as `exampleEntitlementPolicy`. `exampleEntitlementPolicy` itself is unchanged.
+- Only `past_due` gets grace. `unpaid`, `canceled`, `incomplete_expired` and every other status ignore the option. An `active` or `trialing` subscription is full access (`grace: false`).
+- `past_due_since` null means no grace. It is null when the write that entered `past_due` came from a reconcile run (no Stripe event, so no event time), and on rows that were already `past_due` before [migration 0004](sql/migrations/0004_past_due_since.sql).
+- Banners and emails are yours; the library only returns `grace` and `graceEndsAt`.
 
 ## What to change / What NOT to touch
 
@@ -353,7 +370,10 @@ Every test except the policy unit tests asserts database state, against a real P
 | Every subscription item is stored; an item without a product fails without writing | `multi_item_subscription_stores_every_item`, `incomplete_item_list_fails_without_state_change` |
 | An embedded item list with `has_more` is paged through (`subscriptionItems.list` in `fromStripeSdk`); a failure on any page fails the event and writes nothing; without a pager, `has_more` fails the event | `item_list_is_paged_when_has_more`, `failure_on_a_later_item_page_fails_without_writing`, `incomplete_item_list_fails_without_state_change`, `stripe_adapter_pages_items_with_subscription_items_list` |
 | Plan changes and cancel-at-period-end are reflected | `downgrade_and_cancellation` |
-| A v0.1.0 database upgraded with `sql/migrations/0002` (expand) and `0003` (contract) ends identical to a fresh install; v0.1.0 and v0.2.0 calls both work in between; neither step rewrites a table (plain Postgres) | `upgrade_from_v0_1_0_matches_a_fresh_install`, `expand_step_changes_no_table_files` |
+| A v0.1.0 database upgraded with `sql/migrations/0002` (expand), `0003` (contract) and `0004` ends identical to a fresh install; v0.1.0 and v0.2.0 calls both work in between; neither step rewrites a table (plain Postgres) | `upgrade_from_v0_1_0_matches_a_fresh_install`, `expand_step_changes_no_table_files` |
+| Migration 0004 leaves existing rows' `past_due_since` null, changes nothing else, and does not rewrite the table | `migration_runs_on_existing_rows_and_leaves_them_null` |
+| `past_due_since` starts at the `created` time of the event that moved the row into `past_due` (not the delivery time), never moves while the row stays `past_due` (duplicates, newer or late older events), is cleared on leaving, restarts on a new `past_due`, survives a compare-and-swap retry unchanged, and is null when a reconcile run entered `past_due` | `entering_past_due_sets_past_due_since_from_event_created_time`, `repeated_past_due_event_does_not_move_past_due_since`, `late_older_past_due_event_does_not_move_past_due_since_later`, `leaving_past_due_clears_past_due_since`, `past_due_again_after_recovery_starts_a_new_clock`, `reconcile_entering_past_due_leaves_past_due_since_null`, `conflict_retry_does_not_reset_past_due_since` |
+| The stale-read guard still retries a fresh `customer.subscription.updated` into `past_due`, and the retry's write starts the clock | `stale_read_guard_still_retries_when_fetch_contradicts_event` |
 | Reconcile repairs drift, respects tombstones, and is safe alongside a live event in either commit order | `reconcile_repairs_drift`, `reconcile_respects_tombstone`, `reconcile_concurrent_with_live_event_webhook_commits_first`, `reconcile_concurrent_with_live_event_reconcile_commits_first` |
 | Reconcile failures are typed results and write nothing; `reconcileCustomer` pages and reports truncation | `reconcile_returns_typed_failures_without_writing`, `reconcile_customer_pages_through_subscriptions` |
 | `reconcileRecent` fixes a subscription whose webhook never arrived, writes nothing for one already up to date, reads every page of events, and counts a failure without stopping | `reconcile_recent_fixes_subscription_whose_webhook_never_arrived`, `reconcile_recent_leaves_up_to_date_subscription_alone`, `reconcile_recent_handles_more_than_one_page`, `reconcile_recent_counts_a_failure_and_continues`, `stripe_adapter_lists_subscription_events_with_events_list` |
@@ -478,7 +498,7 @@ The run went through these steps:
 
 ## Size
 
-`src/` is 1,377 lines: `process-event.ts` 429, `reconcile.ts` 223, `types.ts` 202, the rest under 100 each. `sql/schema.sql` is 288 lines.
+`src/` is 1,455 lines: `process-event.ts` 432, `reconcile.ts` 223, `types.ts` 214, the rest under 100 each. `sql/schema.sql` is 299 lines.
 
 ## Docs
 

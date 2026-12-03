@@ -203,7 +203,9 @@ export async function syncSubscription(
     }
 
     const userId = await c.users.userForSubscription({ id: subscriptionId, customerId: fetched.customer_id }, store);
-    const snapshot: Snapshot = { ...fetched, user_id: userId, read_seq: read.readSeq };
+    // event_created starts past_due_since in SQL. Reconcile runs have no event time: null.
+    const eventCreated = typeof c.event.created === 'number' && Number.isFinite(c.event.created) ? Math.floor(c.event.created) : null;
+    const snapshot: Snapshot = { ...fetched, user_id: userId, read_seq: read.readSeq, event_created: eventCreated };
     if (o.skipUnchanged && read.revision > 0) {
       // reconcileRecent() only: if the row still has the revision read above and holds what
       // Stripe just returned, write nothing. Any other case goes through applySnapshot as usual.
@@ -312,7 +314,7 @@ async function retrieveWithAllItems(stripe: SubscriptionRetriever, subscriptionI
  * as an ID string or an expanded object. Every item is kept. Throws rather than writing an
  * incomplete row: MissingFieldError for a missing field, an error if the item list is truncated.
  */
-export function toSnapshot(raw: unknown, subscriptionId: string): Omit<Snapshot, 'user_id' | 'read_seq'> {
+export function toSnapshot(raw: unknown, subscriptionId: string): Omit<Snapshot, 'user_id' | 'read_seq' | 'event_created'> {
   const sub = rec(raw);
   const where = `subscription ${subscriptionId}`;
   const need = <T>(value: T | null, field: string): T => {
@@ -364,7 +366,8 @@ export function toSnapshot(raw: unknown, subscriptionId: string): Omit<Snapshot,
   };
 }
 
-/** True if the stored row holds every stored field of `snapshot` (read_seq aside). */
+/** True if the stored row holds every stored field of `snapshot` (read_seq and event_created aside;
+ *  past_due_since follows status, which is compared). */
 function sameAsStored(stored: StoredSubscription, snap: Snapshot): boolean {
   const secs = (iso: string | null) => (iso === null ? null : Math.floor(Date.parse(iso) / 1000));
   const items = Array.isArray(stored.items) ? stored.items : [];

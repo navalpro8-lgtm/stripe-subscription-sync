@@ -52,6 +52,7 @@ create table public.stripe_subscriptions (
   ended_at             timestamptz,
   trial_end            timestamptz,
   tombstoned_at        timestamptz,    -- set once the status is terminal; the row is then frozen
+  past_due_since       timestamptz,    -- when the status last entered past_due (event time); NULL otherwise
   revision             integer not null check (revision > 0),
   read_seq             bigint not null,  -- taken just before the Stripe read this row came from
   last_event_id        text not null,
@@ -152,7 +153,8 @@ $$;
 
 -- Compare-and-swap write. Returns 'applied', 'conflict', 'claim_lost', 'tombstoned',
 -- 'user_mismatch' or 'mode_mismatch' (the stored row is from the other Stripe mode). Anything but 'applied' writes nothing. One call = one transaction.
--- p_snapshot also carries the read_seq returned by begin_subscription_read.
+-- p_snapshot also carries the read_seq returned by begin_subscription_read, and event_created
+-- (unix seconds of the triggering event, or null), which starts past_due_since.
 create function public.apply_subscription_snapshot(
   p_subscription_id   text,
   p_expected_revision integer,
@@ -183,7 +185,8 @@ begin
   insert into public.stripe_subscriptions as s (
     subscription_id, user_id, customer_id, livemode, status, price_id, product_id, quantity,
     current_period_start, current_period_end, items, cancel_at_period_end,
-    cancel_at, canceled_at, ended_at, trial_end, tombstoned_at, revision, read_seq, last_event_id
+    cancel_at, canceled_at, ended_at, trial_end, tombstoned_at, past_due_since,
+    revision, read_seq, last_event_id
   ) values (
     p_subscription_id, v_user_id, p_snapshot->>'customer_id', v_livemode, v_status,
     p_snapshot->>'price_id', p_snapshot->>'product_id', (p_snapshot->>'quantity')::integer,
@@ -196,6 +199,8 @@ begin
     to_timestamp((p_snapshot->>'ended_at')::bigint),
     to_timestamp((p_snapshot->>'trial_end')::bigint),
     case when v_status in ('canceled', 'incomplete_expired') then now() end,
+    -- Entering past_due: the triggering event's created time (NULL without one, e.g. reconcile).
+    case when v_status = 'past_due' then to_timestamp((p_snapshot->>'event_created')::bigint) end,
     p_expected_revision + 1,
     (p_snapshot->>'read_seq')::bigint,
     p_event_id
@@ -211,6 +216,12 @@ begin
         cancel_at = excluded.cancel_at, canceled_at = excluded.canceled_at,
         ended_at = excluded.ended_at, trial_end = excluded.trial_end,
         tombstoned_at = excluded.tombstoned_at,
+        -- Leaving past_due clears it; staying keeps the stored value; entering starts a new clock.
+        past_due_since = case
+          when excluded.status <> 'past_due' then null
+          when s.status = 'past_due' then s.past_due_since
+          else excluded.past_due_since
+        end,
         revision = s.revision + 1, read_seq = excluded.read_seq,
         last_event_id = excluded.last_event_id, updated_at = now()
     where s.revision = p_expected_revision

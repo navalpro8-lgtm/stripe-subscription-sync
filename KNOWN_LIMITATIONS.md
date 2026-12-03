@@ -8,7 +8,15 @@ The module reacts to webhooks. If events are lost for good, a row can drift from
 
 ## The entitlement policy is an example
 
-`exampleEntitlementPolicy` treats `active` and `trialing` as access and everything else as no access: no grace period for `past_due`, no per-product rules, no seats. Replace it ([src/policy/entitlements.ts](src/policy/entitlements.ts)).
+`exampleEntitlementPolicy` treats `active` and `trialing` as access and everything else as no access: no per-product rules, no seats. Replace it ([src/policy/entitlements.ts](src/policy/entitlements.ts)).
+
+A grace window for `past_due` is opt-in: `createExampleEntitlementPolicy({ pastDueGraceDays })` keeps access for that many days from the row's `past_due_since`, and says so with `grace: true` and `graceEndsAt` (README, "Grace period for failed payments"). Its limits:
+
+- **The clock is an event time, not the moment Stripe changed the status.** `past_due_since` is the `created` time of the event whose write moved the row into `past_due`. Each write comes from a fresh Stripe read, so that event may be a different one from the status change itself. If an older event (say a `customer.subscription.updated` from before the failure) is the first to read `past_due`, the clock starts earlier and the grace is shorter. If the events around the failure never arrive and a later one is the first to read `past_due`, the clock starts later. A delayed delivery never moves it, because the event's `created` time is used, not the delivery time.
+- **No clock means no grace.** A reconcile run has no Stripe event, so when it is the write that enters `past_due`, `past_due_since` stays null for that whole `past_due` period, even if the `invoice.payment_failed` webhook arrives afterwards. The same holds for rows that were already `past_due` before migration 0004. Either case ends when the row leaves `past_due`; the next `past_due` starts a new clock.
+- **Every failed payment gets the same window.** The policy does not look at why the payment failed.
+  - *Possible future change, not built:* a shorter or no grace window for hard declines (for example a stolen card), based on the charge's `outcome.network_decline_code` or `decline_code`. That needs charge data the module does not fetch or store today.
+- **The window is counted from `past_due_since` only.** It does not follow Stripe's retry schedule, and access ends at `graceEndsAt` even if Stripe is still retrying. When the retries run out, Stripe cancels the subscription, marks it `unpaid` or leaves it `past_due`, depending on your Stripe settings. `unpaid` and `canceled` get no grace, and a subscription left `past_due` loses access at `graceEndsAt` all the same.
 
 ## Checkout is out of scope
 

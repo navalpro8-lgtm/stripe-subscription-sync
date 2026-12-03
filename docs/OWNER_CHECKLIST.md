@@ -47,7 +47,7 @@ Use a **Stripe sandbox** and a **throwaway Supabase project**. Never use live ke
 7. **Check mode refusal.** Point a live-mode endpoint at the same deployment, or send a live event with `stripe events resend` to a test-mode deployment. Expect 400 `livemode_mismatch` and no new rows.
 8. **Check reconciliation.** Change a subscription in the Dashboard while the endpoint is disabled. Then run `reconcileSubscription('<sub_id>', deps)` from a script that uses the same env. Expect `outcome: 'applied'` and the row updated.
 9. **Check the body limit.** Send a request over 1 MiB to the route. Expect 413, unless your host rejects it first; record which happened.
-10. **Check the upgrade.** On a second project created with `sql/migrations/0001_*`, run the 0002 files as described in [UPGRADING.md](UPGRADING.md), then repeat steps 4 and 5.
+10. **Check the upgrade.** On a second project created with `sql/migrations/0001_*`, run the 0002, 0003 and 0004 files as described in [UPGRADING.md](UPGRADING.md), then repeat steps 4 and 5.
 
 ## 3. Supabase Data API with a user JWT
 
