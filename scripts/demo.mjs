@@ -1,4 +1,4 @@
-// A 60-second demo of the three cases that break most webhook handlers. No Stripe account, no
+// A 60-second demo of four cases that break most webhook handlers. No Stripe account, no
 // Docker, no network: it starts a throwaway Postgres, applies sql/schema.sql, replays signed
 // webhook deliveries against the real handler, and prints what the database ends up with.
 //
@@ -73,10 +73,11 @@ await pool.query(await readFile('sql/schema.sql', 'utf8'));
 
 const state = new Map(); // what "Stripe" currently says about each subscription
 const fetches = [];
+const staleReads = []; // old snapshots to serve before the current state, like a lagging Stripe read
 const fakeStripe = {
   async retrieveSubscription(id) {
     fetches.push(id);
-    return structuredClone(state.get(id));
+    return structuredClone(staleReads.length > 0 ? staleReads.shift() : state.get(id));
   },
 };
 const store = postgresStore(pool);
@@ -144,6 +145,26 @@ try {
   say(`  Stripe retries the early event -> ${retry.status} ${retry.outcome}`);
   const r3 = await row('sub_2');
   check(`the retry wrote the row (revision ${r3?.revision}, status ${r3?.status})`, retry.status === 200 && r3?.revision === 1);
+
+  // --- 4. A stale read with no cancel involved ---------------------------------------------
+  say('\n4. A payment recovers (past_due -> active), but the first reads from Stripe still say past_due');
+  state.set('sub_3', subscription('sub_3', 'cus_1', 'past_due'));
+  await deliver(event('customer.subscription.created', { id: 'sub_3' }));
+  const before4 = await row('sub_3');
+  state.set('sub_3', subscription('sub_3', 'cus_1', 'active'));
+  staleReads.push(subscription('sub_3', 'cus_1', 'past_due'), subscription('sub_3', 'cus_1', 'past_due'));
+  const fetchesBefore4 = fetches.length;
+  const recovered = await deliver({
+    ...event('customer.subscription.updated', { id: 'sub_3', status: 'active', cancel_at_period_end: false }),
+    created: Math.floor(Date.now() / 1000), // the stale-read guard only checks recent events
+    data: { object: { id: 'sub_3', status: 'active', cancel_at_period_end: false }, previous_attributes: { status: 'past_due' } },
+  });
+  say(`  recovery event -> ${recovered.status} ${recovered.outcome}`);
+  const r4 = await row('sub_3');
+  const reads4 = fetches.length - fetchesBefore4;
+  check(`row was ${before4?.status}, now ${r4?.status} (revision ${r4?.revision})`, before4?.status === 'past_due' && r4?.status === 'active' && r4?.revision === 2);
+  check(`the two stale reads were not written; Stripe was read ${reads4} times`, reads4 === 3);
+  say('  There is no tombstone here. A handler that wrote the first read would have left an active customer on past_due.');
 } finally {
   await pool.end();
   await embedded.stop();
