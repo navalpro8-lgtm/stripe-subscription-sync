@@ -18,6 +18,10 @@ A grace window for `past_due` is opt-in: `createExampleEntitlementPolicy({ pastD
   - *Possible future change, not built:* a shorter or no grace window for hard declines (for example a stolen card), based on the charge's `outcome.network_decline_code` or `decline_code`. That needs charge data the module does not fetch or store today.
 - **The window is counted from `past_due_since` only.** It does not follow Stripe's retry schedule, and access ends at `graceEndsAt` even if Stripe is still retrying. When the retries run out, Stripe cancels the subscription, marks it `unpaid` or leaves it `past_due`, depending on your Stripe settings. `unpaid` and `canceled` get no grace, and a subscription left `past_due` loses access at `graceEndsAt` all the same.
 
+## Refunds and payments are not tracked
+
+The module syncs subscriptions only. It does not store payments, invoices or refunds, so a refund issued in Stripe that your own ledger never recorded is not something `reconcileSubscription` can find or repair. Keep a ledger of your own, and compare it with Stripe's refunds and charges separately. Point raised by visionwei on dev.to.
+
 ## Checkout is out of scope
 
 Creating Checkout Sessions, setting `client_reference_id`, customer portals and plan pages are yours. The default user mapping depends on your server setting `client_reference_id` correctly; see [SECURITY.md](SECURITY.md).
