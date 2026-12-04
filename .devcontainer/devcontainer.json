@@ -1,0 +1,11 @@
+{
+  "name": "stripe-subscription-sync demo",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "postCreateCommand": "npm ci",
+  "postAttachCommand": "echo 'ready: run npm run demo (about a minute, no stripe account needed)'",
+  "customizations": {
+    "vscode": {
+      "extensions": ["vitest.explorer"]
+    }
+  }
+}

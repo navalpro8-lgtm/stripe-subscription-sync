@@ -25,6 +25,8 @@ npm ci
 npm run demo
 ```
 
+Nothing to install? [Open it in a GitHub Codespace](https://codespaces.new/navalpro8-lgtm/stripe-subscription-sync) and run `npm run demo` in the terminal.
+
 It starts a throwaway Postgres and sends signed webhooks to the real handler for four bad cases: the same event twice, a late event after a cancellation, a subscription event before the customer is linked, and a stale read when a past_due subscription recovers. Then it prints what ended up in the database. Stripe is an in-memory stand-in, so this shows the handler's logic, not live Stripe behavior. The code is in [scripts/demo.mjs](scripts/demo.mjs).
 
 ## Run the full test suite
