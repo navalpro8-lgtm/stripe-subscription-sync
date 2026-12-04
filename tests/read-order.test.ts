@@ -109,6 +109,22 @@ describe.each(ADAPTERS)('stale-read guard (%s adapter)', (adapter) => {
     expect(await subscriptionRow(ctx.a)).toBeUndefined();
   });
 
+  test('a_real_flip_back_inside_the_window_fails_the_delivery_and_the_redelivery_writes_the_current_state', async () => {
+    // The event says past_due -> active, but Stripe really did flip back to past_due right after.
+    // The guard cannot tell that from a stale read, so the first delivery fails and nothing is
+    // written. Once the event is older than the window, the redelivery skips the check and writes
+    // what Stripe returns now (past_due), which is the correct state.
+    await linkCustomer(ctx.a, 'cus_1', USER_A);
+    ctx.fake.set(subscription({ status: 'past_due' }));
+    const e = updated();
+    expect(await worker({ adapter, client: ctx.a, fake: ctx.fake }).deliver(e)).toMatchObject({ status: 500, body: { outcome: 'failed' } });
+    expect(await subscriptionRow(ctx.a)).toBeUndefined();
+
+    const redelivered = { ...e, created: now() - 3600 };
+    expect(await worker({ adapter, client: ctx.a, fake: ctx.fake }).deliver(redelivered)).toMatchObject({ status: 200, body: { outcome: 'succeeded' } });
+    expect(await subscriptionRow(ctx.a)).toMatchObject({ status: 'past_due' });
+  });
+
   test('old_events_are_not_checked_for_staleness', async () => {
     // Older than the guard window: the field may have legitimately changed back since.
     await linkCustomer(ctx.a, 'cus_1', USER_A);
