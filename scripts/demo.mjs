@@ -171,4 +171,6 @@ try {
 }
 
 say(failures === 0 ? '\nAll checks passed. The full suite is `npm run check`.' : `\n${failures} check(s) FAILED.`);
+say('Ran it? Say which case you ran and whether it matched what you expected, or what was confusing:');
+say('https://github.com/navalpro8-lgtm/stripe-subscription-sync/discussions');
 process.exitCode = failures === 0 ? 0 : 1;
