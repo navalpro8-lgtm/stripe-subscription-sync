@@ -8,6 +8,7 @@ Not released; the version is still 0.2.0.
 
 **Added**
 
+- **Report-only reconcile: `previewReconcile` and `previewReconcileRecent`.** They fetch from Stripe, compare with the stored rows and report what a reconcile would change, field by field, without writing anything. Requested by two developers on dev.to (issue #6). A preview does not detect `owner_mismatch`.
 - **Test and docs for `unlinked_customer` skips in `reconcileRecent`.** The skip leaves a failed `reconcile` row in `stripe_events` naming the customer and subscription, and no subscription row. KNOWN_LIMITATIONS.md said nothing was stored; that was wrong and is corrected, with a query to list the skips. Feedback from ontomato (dev.to).
 - **`npm run demo`.** A 60-second demo: starts a throwaway Postgres and replays three bad cases (duplicate event, late event after a cancellation, subscription event before the customer link) against the real handler with an in-memory Stripe stand-in. No Stripe account or Docker. Added after asking where reviewers got stuck.
 - **Opt-in grace window for `past_due` (`pastDueGraceDays`).** `createExampleEntitlementPolicy({ pastDueGraceDays })` keeps access for that many days after a subscription enters `past_due`, and returns `{ entitlement, grace, graceEndsAt }` so an app can show a "card failed" banner. The default, 0, makes the same decisions as before, and `exampleEntitlementPolicy` is unchanged. `unpaid`, `canceled` and every other status ignore the option.

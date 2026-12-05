@@ -1,13 +1,17 @@
 // Core
-export { processEvent, toSnapshot } from './core/process-event.js';
+export { processEvent, toSnapshot, type FieldChange } from './core/process-event.js';
 export {
   reconcileCustomer,
+  previewReconcile,
+  previewReconcileRecent,
   reconcileRecent,
   reconcileSubscription,
   RECONCILE_EVENT_TYPE,
   type ReconcileCustomerOptions,
   type ReconcileCustomerResult,
   type ReconcileFailureReason,
+  type ReconcilePreviewItem,
+  type ReconcilePreviewResult,
   type ReconcileRecentItem,
   type ReconcileRecentOptions,
   type ReconcileRecentResult,

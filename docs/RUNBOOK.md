@@ -48,6 +48,17 @@ Prefer the first option that applies.
    const all = await reconcileCustomer('cus_…', deps);              // { results, truncated }
    ```
 
+   To see what a reconcile would change before it writes, use the report-only versions. They fetch from Stripe, compare with the stored rows, and write nothing (no subscription row, no `stripe_events` row):
+
+   ```ts
+   import { previewReconcile, previewReconcileRecent } from 'stripe-subscription-sync';
+
+   const one = await previewReconcile('sub_…', deps);                       // { outcome: 'would_update', changes: [{ field, stored, stripe }] } | 'would_create' | 'unchanged' | 'tombstoned' | 'failed'
+   const recent = await previewReconcileRecent({ since: new Date(Date.now() - 7 * 864e5) }, deps); // { wouldCreate, wouldUpdate, unchanged, failed, results }
+   ```
+
+   The answer can be out of date by the time you act on it. A preview does not check for an owner mismatch, which a real reconcile reports as `owner_mismatch`.
+
    Run it with the same `livemode`, store and user mapping as the webhook route. It is safe while webhooks keep arriving: both use compare-and-swap. Each run adds one `stripe_events` row with type `reconcile`.
 
 3. **Many customers:** loop over the customer ids you need, from your own data or from query 3, and call `reconcileCustomer` for each. Keep an eye on Stripe's rate limits. The module has no "reconcile everything" function.

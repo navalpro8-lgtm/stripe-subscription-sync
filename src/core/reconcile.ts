@@ -12,7 +12,7 @@ import {
   OwnerMismatchError,
   UnlinkedCustomerError,
 } from './errors.js';
-import { structuredLog, syncSubscription, type Context } from './process-event.js';
+import { previewSubscription, structuredLog, syncSubscription, type Context, type FieldChange } from './process-event.js';
 import { errorMessage } from './redact.js';
 import type { SyncDeps } from './types.js';
 
@@ -170,20 +170,16 @@ export interface ReconcileRecentResult {
   results: ReconcileRecentItem[];
 }
 
-/**
- * Lists Stripe's `customer.subscription.*` events created since `opts.since` (cursor-paged),
- * takes each distinct subscription id once, and reconciles each one in turn. Stripe keeps events
- * for about 30 days, so a `since` older than that misses older changes. Needs
- * `listSubscriptionEvents` on the retriever (fromStripeSdk provides it when given `events`).
- * A Stripe error while listing is thrown before anything is reconciled. Nothing here schedules
- * it: call it from your own cron or scheduled job.
- */
-export async function reconcileRecent(opts: ReconcileRecentOptions, deps: SyncDeps): Promise<ReconcileRecentResult> {
+async function listRecentSubscriptionIds(
+  fn: string,
+  opts: ReconcileRecentOptions,
+  deps: SyncDeps,
+): Promise<{ ids: Set<string>; truncated: boolean }> {
   const list = deps.stripe.listSubscriptionEvents?.bind(deps.stripe);
-  if (!list) throw new Error('reconcileRecent: the SubscriptionRetriever has no listSubscriptionEvents');
-  if (!(opts?.since instanceof Date) || Number.isNaN(opts.since.getTime())) throw new Error('reconcileRecent: since must be a valid Date');
+  if (!list) throw new Error(`${fn}: the SubscriptionRetriever has no listSubscriptionEvents`);
+  if (!(opts?.since instanceof Date) || Number.isNaN(opts.since.getTime())) throw new Error(`${fn}: since must be a valid Date`);
   const max = opts.maxSubscriptions ?? 1000;
-  if (!Number.isInteger(max) || max < 1 || max > 10_000) throw new Error('reconcileRecent: maxSubscriptions must be an integer from 1 to 10000');
+  if (!Number.isInteger(max) || max < 1 || max > 10_000) throw new Error(`${fn}: maxSubscriptions must be an integer from 1 to 10000`);
   resolveOptions(deps);
   const since = Math.floor(opts.since.getTime() / 1000);
 
@@ -196,10 +192,10 @@ export async function reconcileRecent(opts: ReconcileRecentOptions, deps: SyncDe
     const page = (await list(since, startingAfter)) as { data?: Array<{ id?: unknown; data?: { object?: { id?: unknown } } }>; has_more?: unknown } | null;
     const data = Array.isArray(page?.data) ? page.data : [];
     hasMore = page?.has_more === true;
-    if (data.length === 0 && hasMore) throw new Error('reconcileRecent: empty event page with has_more');
+    if (data.length === 0 && hasMore) throw new Error(`${fn}: empty event page with has_more`);
     for (const evt of data) {
       const subscriptionId = evt.data?.object?.id;
-      if (typeof evt.id !== 'string' || typeof subscriptionId !== 'string') throw new Error('reconcileRecent: event without id or data.object.id');
+      if (typeof evt.id !== 'string' || typeof subscriptionId !== 'string') throw new Error(`${fn}: event without id or data.object.id`);
       if (!ids.has(subscriptionId) && ids.size >= max) {
         truncated = true;
         break;
@@ -208,6 +204,19 @@ export async function reconcileRecent(opts: ReconcileRecentOptions, deps: SyncDe
       startingAfter = evt.id;
     }
   }
+  return { ids, truncated };
+}
+
+/**
+ * Lists Stripe's `customer.subscription.*` events created since `opts.since` (cursor-paged),
+ * takes each distinct subscription id once, and reconciles each one in turn. Stripe keeps events
+ * for about 30 days, so a `since` older than that misses older changes. Needs
+ * `listSubscriptionEvents` on the retriever (fromStripeSdk provides it when given `events`).
+ * A Stripe error while listing is thrown before anything is reconciled. Nothing here schedules
+ * it: call it from your own cron or scheduled job.
+ */
+export async function reconcileRecent(opts: ReconcileRecentOptions, deps: SyncDeps): Promise<ReconcileRecentResult> {
+  const { ids, truncated } = await listRecentSubscriptionIds('reconcileRecent', opts, deps);
 
   const results: ReconcileRecentItem[] = [];
   for (const id of ids) results.push(await reconcileOne(id, deps, true));
@@ -215,6 +224,68 @@ export async function reconcileRecent(opts: ReconcileRecentOptions, deps: SyncDe
   return {
     checked: results.length,
     updated: n('applied'),
+    unchanged: n('unchanged') + n('tombstoned'),
+    failed: n('failed'),
+    truncated,
+    results,
+  };
+}
+
+// ------------------------------------------------------------------ report-only mode
+
+/** What reconcile would do to one subscription. Nothing is written to find out. */
+export type ReconcilePreviewItem =
+  | { subscriptionId: string; outcome: 'would_create' }
+  | { subscriptionId: string; outcome: 'would_update'; changes: FieldChange[] }
+  | { subscriptionId: string; outcome: 'unchanged' }
+  | { subscriptionId: string; outcome: 'tombstoned' }
+  | { subscriptionId: string; outcome: 'failed'; reason: ReconcileFailureReason; error: string };
+
+export interface ReconcilePreviewResult {
+  /** Distinct subscriptions looked at. */
+  checked: number;
+  wouldCreate: number;
+  wouldUpdate: number;
+  /** Rows that already match Stripe, plus tombstones (which never change). */
+  unchanged: number;
+  failed: number;
+  /** True if more than maxSubscriptions subscriptions had events; run again or raise the limit. */
+  truncated: boolean;
+  results: ReconcilePreviewItem[];
+}
+
+/**
+ * Report-only reconcileSubscription(): fetches the subscription from Stripe and says what a
+ * reconcile would change, field by field (`changes` lists the stored and the Stripe value).
+ * It writes nothing: no subscription row, no stripe_events row, no claim. The answer can be out
+ * of date by the time you act on it, because Stripe or a webhook may change the subscription
+ * after the read. It does not check for an owner mismatch: a real reconcile fails such a
+ * subscription with `owner_mismatch`, a preview looks only at the mapped user's rows.
+ */
+export async function previewReconcile(subscriptionId: string, deps: SyncDeps): Promise<ReconcilePreviewItem> {
+  try {
+    const r = await previewSubscription(subscriptionId, deps);
+    if (r.kind === 'would_update') return { subscriptionId, outcome: 'would_update', changes: r.changes };
+    return { subscriptionId, outcome: r.kind };
+  } catch (err) {
+    return { subscriptionId, outcome: 'failed', reason: classify(err), error: errorMessage(err) };
+  }
+}
+
+/**
+ * Report-only reconcileRecent(): lists Stripe's `customer.subscription.*` events since
+ * `opts.since`, takes each distinct subscription once and previews it. Writes nothing. Needs
+ * `listSubscriptionEvents` on the retriever, like reconcileRecent().
+ */
+export async function previewReconcileRecent(opts: ReconcileRecentOptions, deps: SyncDeps): Promise<ReconcilePreviewResult> {
+  const { ids, truncated } = await listRecentSubscriptionIds('previewReconcileRecent', opts, deps);
+  const results: ReconcilePreviewItem[] = [];
+  for (const id of ids) results.push(await previewReconcile(id, deps));
+  const n = (outcome: string) => results.filter((r) => r.outcome === outcome).length;
+  return {
+    checked: results.length,
+    wouldCreate: n('would_create'),
+    wouldUpdate: n('would_update'),
     unchanged: n('unchanged') + n('tombstoned'),
     failed: n('failed'),
     truncated,

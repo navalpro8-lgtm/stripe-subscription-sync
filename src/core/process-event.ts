@@ -402,6 +402,71 @@ function sameAsStored(stored: StoredSubscription, snap: Snapshot): boolean {
   );
 }
 
+/** One field that differs between the stored row and what Stripe returns now. */
+export interface FieldChange {
+  field: string;
+  stored: unknown;
+  stripe: unknown;
+}
+
+export type PreviewResult =
+  | { kind: 'would_create'; changes: [] }
+  | { kind: 'would_update'; changes: FieldChange[] }
+  | { kind: 'unchanged'; changes: [] }
+  | { kind: 'tombstoned'; changes: [] };
+
+/**
+ * @internal Read-only twin of reconcileSubscription(): fetch the subscription from Stripe, find
+ * the stored row, and say what a reconcile would do. It claims nothing, calls no beginRead or
+ * applySnapshot, and writes no stripe_events row. Throws the same errors a reconcile would for
+ * a failed fetch, a mode mismatch or an unmapped customer.
+ */
+export async function previewSubscription(subscriptionId: string, deps: SyncDeps): Promise<PreviewResult> {
+  if (typeof subscriptionId !== 'string' || subscriptionId === '') throw new Error('previewSubscription: subscriptionId is required');
+  const options = resolveOptions(deps);
+  const fetched = toSnapshot(await retrieveWithAllItems(deps.stripe, subscriptionId), subscriptionId);
+  if (fetched.livemode !== options.livemode) {
+    throw new ModeMismatchError(`Subscription ${subscriptionId} has livemode=${fetched.livemode}, endpoint expects ${options.livemode}; nothing written`);
+  }
+  const users = deps.users ?? defaultUserResolver;
+  const userId = await users.userForSubscription({ id: subscriptionId, customerId: fetched.customer_id }, deps.store);
+  const snapshot: Snapshot = { ...fetched, user_id: userId, read_seq: '0', event_created: null };
+  const stored = (await deps.store.listSubscriptionsForUser(userId)).find((s) => s.subscription_id === subscriptionId);
+  if (!stored) return { kind: 'would_create', changes: [] };
+  if (stored.tombstoned_at !== null) return { kind: 'tombstoned', changes: [] };
+  const changes = changedFields(stored, snapshot);
+  return changes.length === 0 ? { kind: 'unchanged', changes: [] } : { kind: 'would_update', changes };
+}
+
+/** The stored fields (the same ones sameAsStored() compares) whose value differs from `snap`. */
+export function changedFields(stored: StoredSubscription, snap: Snapshot): FieldChange[] {
+  const secs = (iso: string | null) => (iso === null ? null : Math.floor(Date.parse(iso) / 1000));
+  const changes: FieldChange[] = [];
+  const check = (field: string, storedValue: unknown, stripeValue: unknown) => {
+    if (storedValue !== stripeValue) changes.push({ field, stored: storedValue, stripe: stripeValue });
+  };
+  check('user_id', stored.user_id, snap.user_id);
+  check('customer_id', stored.customer_id, snap.customer_id);
+  check('livemode', stored.livemode, snap.livemode);
+  check('status', stored.status, snap.status);
+  check('price_id', stored.price_id, snap.price_id);
+  check('product_id', stored.product_id, snap.product_id);
+  check('quantity', stored.quantity, snap.quantity);
+  check('current_period_start', secs(stored.current_period_start), snap.current_period_start);
+  check('current_period_end', secs(stored.current_period_end), snap.current_period_end);
+  check('cancel_at_period_end', stored.cancel_at_period_end, snap.cancel_at_period_end);
+  check('cancel_at', secs(stored.cancel_at), snap.cancel_at);
+  check('canceled_at', secs(stored.canceled_at), snap.canceled_at);
+  check('ended_at', secs(stored.ended_at), snap.ended_at);
+  check('trial_end', secs(stored.trial_end), snap.trial_end);
+  const storedItems = Array.isArray(stored.items) ? stored.items : [];
+  const itemKey = (i: { id: string; price_id: string; product_id: string; quantity: number | null; current_period_start: number; current_period_end: number } | undefined) =>
+    i === undefined ? 'missing' : `${i.id}|${i.price_id}|${i.product_id}|${i.quantity}|${i.current_period_start}|${i.current_period_end}`;
+  const same = storedItems.length === snap.items.length && snap.items.every((item, i) => itemKey(storedItems[i]) === itemKey(item));
+  if (!same) changes.push({ field: 'items', stored: storedItems, stripe: snap.items });
+  return changes;
+}
+
 // ---------------------------------------------------------------- small helpers
 
 function rec(value: unknown): Record<string, unknown> {

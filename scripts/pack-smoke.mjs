@@ -20,7 +20,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'DEFAULT_MAX_BODY_BYTES', 'IMPLEMENTED_EVENTS', 'MAX_CLAIM_TIMEOUT_SECONDS', 'MIN_CLAIM_TIMEOUT_SECONDS', 'MappingError',
   'MissingFieldError', 'ModeMismatchError', 'OwnerMismatchError', 'RECONCILE_EVENT_TYPE', 'StaleReadError', 'UnlinkedCustomerError',
   'createExampleEntitlementPolicy', 'createNextWebhookHandler', 'defaultUserResolver', 'exampleEntitlementPolicy', 'fromStripeSdk', 'getEntitlement',
-  'isStripeNotFound', 'isValidUserId', 'postgresStore', 'processEvent', 'reconcileCustomer', 'reconcileRecent', 'reconcileSubscription',
+  'isStripeNotFound', 'isValidUserId', 'postgresStore', 'previewReconcile', 'previewReconcileRecent', 'processEvent', 'reconcileCustomer', 'reconcileRecent', 'reconcileSubscription',
   'redact', 'resolveEnabledEvents', 'resolveOptions', 'storeFromFunctions', 'supabaseStore', 'toSnapshot',
 ];
 const REQUIRED_FILES = ['package/dist/index.js', 'package/dist/index.d.ts', 'package/sql/schema.sql', 'package/sql/supabase.sql',
