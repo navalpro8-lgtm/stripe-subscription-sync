@@ -22,6 +22,8 @@ A grace window for `past_due` is opt-in: `createExampleEntitlementPolicy({ pastD
 
 The module syncs subscriptions only. It does not store payments, invoices or refunds, so a refund issued in Stripe that your own ledger never recorded is not something `reconcileSubscription` can find or repair. Keep a ledger of your own, and compare it with Stripe's refunds and charges separately. Point raised by visionwei on dev.to.
 
+**Disputes are not tracked either.** `charge.dispute.created` (and `.updated` or `.closed`) is not in the list of events the module subscribes to, and nothing in the sync reads disputes, charges or invoice payment state beyond re-fetching the subscription. If a customer pays an invoice, which moves the row back to `active`, and then disputes that payment, the row stays `active` for as long as Stripe reports the subscription as `active`. The module records nothing about the dispute and does not move the row to a different status. If you want access to change while a dispute is open, subscribe your own handler to the dispute events and apply that rule in your own code, on top of the stored status; and check what your Stripe settings do to the subscription when a dispute is lost. Point raised by Hamichi on dev.to.
+
 ## Checkout is out of scope
 
 Creating Checkout Sessions, setting `client_reference_id`, customer portals and plan pages are yours. The default user mapping depends on your server setting `client_reference_id` correctly; see [SECURITY.md](SECURITY.md).
