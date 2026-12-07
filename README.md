@@ -6,7 +6,7 @@ Each row has a revision number, and a write only succeeds if the revision is unc
 
 It is meant to be read, copied into your project, and adapted. It is a reference implementation, not an audited library ([SECURITY.md](SECURITY.md)). MIT licensed ([LICENSE](LICENSE)); changes are listed in [CHANGELOG.md](CHANGELOG.md), and [CONTRIBUTING.md](CONTRIBUTING.md) says how to propose one.
 
-**Status:** v0.2.0 plus unreleased changes (see [CHANGELOG.md](CHANGELOG.md)), 192 tests, not audited. Please do not use it with live payment data before you have read [SECURITY.md](SECURITY.md) and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+**Status:** v0.2.0 plus unreleased changes (see [CHANGELOG.md](CHANGELOG.md)), 208 tests, not audited. Please do not use it with live payment data before you have read [SECURITY.md](SECURITY.md) and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
 ## Who this is for
 
@@ -34,7 +34,7 @@ It starts a throwaway Postgres and sends signed webhooks to the real handler for
 The tests start their own throwaway Postgres and use a fake Stripe.
 
 ```sh
-npm run check        # lint, typecheck, 192 tests, build
+npm run check        # lint, typecheck, 208 tests, build
 ```
 
 To watch the same bad cases as single tests:
