@@ -110,6 +110,24 @@ describe.each(ADAPTERS)('webhook delivery (%s adapter)', (adapter) => {
     expect(await eventRow(ctx.a, evt.id)).toMatchObject({ status: 'succeeded', attempts: 2 });
   });
 
+  test('a_dispute_on_a_paid_invoice_is_ignored_and_leaves_the_row_active', async () => {
+    await linkCustomer(ctx.a, 'cus_1', USER_A);
+    ctx.fake.set(subscription());
+    await w().deliver(event('customer.subscription.created', subscription()));
+    expect(await subscriptionRow(ctx.a)).toMatchObject({ revision: 1, status: 'active' });
+    const fetchesBefore = ctx.fake.calls.length;
+
+    const dispute = event('charge.dispute.created', {
+      id: 'du_1', object: 'dispute', charge: 'ch_1', status: 'needs_response', reason: 'fraudulent',
+    });
+    const result = await w().deliver(dispute);
+
+    expect(result).toMatchObject({ status: 200, body: { outcome: 'ignored' } });
+    expect(await eventRow(ctx.a, dispute.id)).toMatchObject({ status: 'ignored' });
+    expect(await subscriptionRow(ctx.a)).toMatchObject({ revision: 1, status: 'active' });
+    expect(ctx.fake.calls.length).toBe(fetchesBefore);
+  });
+
   test('unknown_and_disabled_events_are_acknowledged_as_ignored', async () => {
     const unknown = event('customer.created', { id: 'cus_1', object: 'customer' });
     const r1 = await w().deliver(unknown);
